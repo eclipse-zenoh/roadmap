@@ -11,6 +11,12 @@ Zenoh serialization format is not self-describing, it requires to know the schem
 <data with rust notation> --> <hex representation of serialized data>
 ```
 
+### Minimum encoded size
+
+Every value must encode to at least one byte. This applies to tuple members, sequence items and values of user-defined types. Types with a zero-byte encoding, including the empty tuple `()`, are unsupported.
+
+This rule concerns the encoded size. An empty string or sequence is valid because its zero length is encoded as `0x00`. In particular, a Rust array of length zero still has a one-byte encoding.
+
 ### Numbers
 
 Numbers are serialized with their fixed-size little endian representation; signed integers use two's complement, and floating-point numbers use IEEE 754.
@@ -30,10 +36,16 @@ true   --> 0x01
 
 Sequences, i.e. variable-size repetitions of items with the same serialization schema, are serialized by first writing the sequence length using LEB128 encoding, then concatenating the serialization of each of its items.
 
+If an item could occupy zero bytes, a length prefix alone could describe an arbitrarily large number of items. A decoder that trusted that count could attempt a large allocation or spend excessive time iterating.
+
+After reading the length, a decoder must reject a count greater than the number of bytes remaining in the input. It must do so before allocating storage for the items or iterating over them. The decoder must still check that each item is complete, since an item may occupy more than one byte.
+
 Because some languages supported in Zenoh bindings don't provide a fixed-size array type, e.g. Python, languages providing it like Rust should implement serialization of fixed-size array as a variable-length sequence. It allows deserializing a `[f64; 3]` from Rust as a `list[float]` in Python. Map should be serialized as a sequence of 2-tuples.
 
 ```
 [1u8, 2, 3] --> 0x03010203
+[]          --> 0x00
+["", ""]    --> 0x020000
 ```
 
 ### Strings
@@ -48,7 +60,7 @@ Bindings for which the language provides a "string" type should implement its se
 
 ### Tuples
 
-Tuples are serialized as the concatenation of the serializations of each of its items.
+A tuple must contain at least one item. Its encoding is the concatenation of the encodings of its items.
 
 ```
 (42u8, 0.5f32)               --> 0x2a3f000000
